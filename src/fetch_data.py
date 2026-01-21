@@ -7,6 +7,7 @@ from rich.console import Console
 dotenv_path = find_dotenv()
 load_dotenv(dotenv_path)
 
+
 USERNAME = os.getenv("SPACETRACK_USERNAME")
 PASSWORD = os.getenv("SPACETRACK_PASSWORD")
 API_BASE_URL = "https://www.space-track.org"

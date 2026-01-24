@@ -1,3 +1,4 @@
+import time
 import requests
 from dotenv import find_dotenv, load_dotenv
 import os
@@ -7,7 +8,6 @@ from rich.console import Console
 dotenv_path = find_dotenv()
 load_dotenv(dotenv_path)
 
-
 USERNAME = os.getenv("SPACETRACK_USERNAME")
 PASSWORD = os.getenv("SPACETRACK_PASSWORD")
 API_BASE_URL = "https://www.space-track.org"
@@ -16,21 +16,38 @@ console = Console()
 
 
 def login_spacetrack():
+
     session = requests.session()
     login_url = f"{API_BASE_URL}/ajaxauth/login"
 
-    with console.status("[cyan]Logging into Space-Track..."):
+    with console.status("[cyan]Logging into Space Track"):
         response = session.post(
-            url=login_url,
-            data={"identity": USERNAME, "password": PASSWORD},
+            url=login_url, data={"identity": USERNAME, "password": PASSWORD}, timeout=30
         )
 
-    if response.status_code == 200:
-        console.print("✓ Login successful", style="bold green")
-        return session
-    else:
-        console.print("✗ Login failed", style="bold red")
+    if response.status_code != 200:
+        console.print("✗ Login request failed", style="bold red")
         return None
+
+    if "invalid" in response.text.lower() or "failed" in response.text.lower():
+        console.print("✗ Invalid Spacetrack Credentials", style="bold red")
+        return None
+
+    console.print("Login Successful", style="bold green")
+    return session
+
+
+def _auth_guard(response):
+    if response.status_code == 401:
+        console.print("✗ Unauthorized (session expired)", style="bold red")
+        return False
+
+    content_type = response.headers.get("Contene-Type", "").lower()
+    if "html" in content_type:
+        console.print("✗ Authentication failed (HTML response)", style="bold red")
+        return False
+
+    return True
 
 
 def fetch_decay_data(session, start_date="2000-01-01"):
@@ -40,17 +57,14 @@ def fetch_decay_data(session, start_date="2000-01-01"):
     )
 
     with console.status("[cyan]Fetching decay data..."):
-        response = session.get(query_url)
+        response = session.get(query_url, timeout=60)
 
-    if response.status_code == 200:
-        data = response.json()
-        console.print(f"✓ Fetched {len(data)} decay records", style="bold green")
-        return data
-    else:
-        console.print(
-            f"✗ Decay fetch failed ({response.status_code})", style="bold red"
-        )
+    if not _auth_guard(response):
         return None
+
+    data = response.json()
+    console.print(f"✓ Fetched {len(data)} decay records", style="bold green")
+    return data
 
 
 def fetch_satcat_data(session, start_date="2000-01-01", end_date="2024-12-31"):
@@ -60,33 +74,25 @@ def fetch_satcat_data(session, start_date="2000-01-01", end_date="2024-12-31"):
     )
 
     with console.status("[cyan]Fetching SATCAT data..."):
-        response = session.get(query_url)
+        response = session.get(query_url, timeout=60)
 
-    if response.status_code == 200:
-        data = response.json()
-        console.print(f"✓ Fetched {len(data)} SATCAT records", style="bold green")
-        return data
-    else:
-        console.print(
-            f"✗ SATCAT fetch failed ({response.status_code})", style="bold red"
-        )
+    if not _auth_guard(response):
         return None
+
+    data = response.json()
+    console.print(f"✓ Fetched {len(data)} SATCAT records", style="bold green")
+    return data
 
 
 if __name__ == "__main__":
     session = login_spacetrack()
-
     if not session:
         raise SystemExit(1)
 
-    decay_data = fetch_decay_data(session, start_date="2000-01-01")
-    satcat_data = fetch_satcat_data(
-        session,
-        start_date="2000-01-01",
-        end_date="2024-12-31",
-    )
+    decay_data = fetch_decay_data(session)
+    satcat_data = fetch_satcat_data(session)
 
-    if not decay_data or not satcat_data:
+    if decay_data is None or satcat_data is None:
         raise SystemExit(1)
 
     with console.status("[cyan]Saving and merging data..."):

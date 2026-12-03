@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: satellite_decay
+      POSTGRES_USER: decay_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    ports:
+      - "5433:5432"
+    volumes:
+      - satellite_decay_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U decay_app -d satellite_decay"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  satellite_decay_pgdata:

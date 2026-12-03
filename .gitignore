@@ -1,6 +1,32 @@
-__pycache__
-venv
+# Local secrets and environment files
 .env
+.env.*
+!.env.example
+
+# Python and uv
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+ENV/
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Jupyter
 .ipynb_checkpoints/
-.venv
+
+# Frontend dependencies and generated bundles (for future React app)
+node_modules/
+coverage/
+
+# Local logs and editor/OS files
+*.log
 .DS_Store
+.idea/
+.vscode/

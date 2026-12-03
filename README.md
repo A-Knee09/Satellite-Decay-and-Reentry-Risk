@@ -1,1 +1,44 @@
-## WIP :D
+# Satellite Catalog and Decay Analysis
+
+The project explores satellites represented in Space-Track's catalog, with decay analysis as one feature alongside temporal and geopolitical analysis. The backend uses `uv`, FastAPI, Pydantic, SQLAlchemy, and PostgreSQL. The React frontend is out of scope for this phase. The core uses Space-Track records only; it does not seed or serve dummy data.
+
+## Data refresh cadence
+
+Run `uv run python -m src.sync_spacetrack` once daily, scheduled **after 17:00 UTC**. Space-Track guidance limits SATCAT retrieval to once per day after 17:00 UTC. The sync enforces a 24-hour minimum interval separately for both feeds. It refreshes the full SATCAT catalog once daily. Decay records use Space-Track's message/ingestion epoch with a seven-day overlap, so retries and recent backfills are upserted idempotently. The cadence is below the general API limit of fewer than 30 queries per minute and 300 per hour.
+
+## Local setup
+
+1. Install `uv` if needed and copy `.env.example` to `.env`; fill in Space-Track credentials. Keep `.env` private.
+2. Start PostgreSQL with `docker compose up -d db` (the Compose mapping exposes it on host port `5433`).
+3. Install dependencies with `uv sync`.
+4. Run `uv run python -m src.sync_spacetrack` after 17:00 UTC.
+5. Start the API with `uv run uvicorn src.main:app --reload`.
+
+SQLAlchemy creates the tables from `src/models.py` when the API or sync starts. FastAPI's generated documentation is available at `/docs`. `compose.yaml` is for local development; use managed PostgreSQL credentials and backups for a hosted application.
+
+## Database schema
+
+- `satellites`: one row per cataloged NORAD ID, including objects without a decay record. Stores name, international designator, type, country, launch and decay dates, site, orbit measurements, status, and full source JSON.
+- `decay_events`: one row per NORAD ID with a decay event. Stores decay timestamp, name, country, source, ingest timestamp, and full source JSON.
+- `spacetrack_sync_state`: per-feed last successful sync, ingestion watermark, and record count.
+
+The source JSON columns preserve fields not yet represented as typed columns. Catalog and decay records are separate and share `norad_cat_id` as their key. Decay counts describe objects that left orbit and do not by themselves measure the debris population in orbit.
+
+## API endpoints
+
+- `GET /health`: checks the database connection.
+- `GET /api/v1/satellites`: paginated SATCAT records, optionally filtered by country, object type, launch year, or decay status.
+- `GET /api/v1/satellites/{norad_cat_id}`: one catalog record.
+- `GET /api/v1/decays`: paginated events, optionally filtered by date range and country.
+- `GET /api/v1/decays/{norad_cat_id}`: one decay event.
+- `GET /api/v1/analytics/decays/by-year`: decay counts grouped by year.
+- `GET /api/v1/analytics/decays/by-country`: decay counts grouped by country.
+- `GET /api/v1/analytics/satellites/by-launch-year`: catalog counts grouped by launch year.
+- `GET /api/v1/analytics/satellites/by-country`: catalog counts grouped by country.
+- `GET /api/v1/sync-status`: per-feed sync time and watermark.
+
+## Data models
+
+SQLAlchemy models: `Satellite`, `DecayEvent`, and `SyncState`.
+
+Pydantic response models: `SatelliteRead`, `SatellitePage`, `DecayEventRead`, `DecayEventPage`, `DecayYearCount`, `LaunchYearCount`, `CountrySatelliteCount`, `CountryDecayCount`, `SyncFeedStatus`, and `HealthResponse`. FastAPI validates query parameters and serializes database records through these response models.

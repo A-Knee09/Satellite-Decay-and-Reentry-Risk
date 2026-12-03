@@ -1,0 +1,32 @@
+[project]
+name = "satellite-decay-and-reentry-risk"
+version = "0.1.0"
+description = "Explore Space-Track satellite catalog and decay data"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.34,<1",
+    "sqlalchemy>=2.0,<3",
+    "psycopg[binary]>=3.2,<4",
+    "pydantic>=2.10,<3",
+    "pydantic-settings>=2.7,<3",
+    "requests>=2.32,<3",
+    "python-dotenv>=1.0,<2",
+    "rich>=13.9,<15",
+    "pandas>=2.2,<3",
+    "seaborn>=0.13,<1",
+    "matplotlib>=3.9,<4",
+    "plotly>=6,<7",
+    "jupyter>=1.1,<2",
+]
+
+[project.scripts]
+sync-spacetrack = "src.sync_spacetrack:main"
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

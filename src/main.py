@@ -2,10 +2,11 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from src.database import Base, engine, get_session
+from src.database import Base, engine, get_session, settings
 from src.models import DecayEvent, Satellite, SyncState
 from src.schemas import (
     CountrySatelliteCount,
@@ -32,6 +33,13 @@ app = FastAPI(
     description="API for Space-Track catalog records and satellite decay events.",
     version="0.1.0",
     lifespan=lifespan,
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
+    allow_credentials=False,
+    allow_methods=["GET"],
+    allow_headers=["*"],
 )
 
 

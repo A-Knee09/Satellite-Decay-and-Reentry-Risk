@@ -1,6 +1,6 @@
 # Satellite Catalog and Decay Analysis
 
-The project explores satellites represented in Space-Track's catalog, with decay analysis as one feature alongside temporal and geopolitical analysis. The backend uses `uv`, FastAPI, Pydantic, SQLAlchemy, and PostgreSQL. The React frontend is out of scope for this phase. The core uses Space-Track records only; it does not seed or serve dummy data.
+The project explores satellites represented in Space-Track's catalog, with decay analysis as one feature alongside temporal and geopolitical analysis. The backend uses `uv`, FastAPI, Pydantic, SQLAlchemy, and PostgreSQL. The React frontend is built with Bun and Vite. The core uses Space-Track records only; it does not seed or serve dummy data.
 
 ## Data refresh cadence
 
@@ -13,6 +13,7 @@ Run `uv run python -m src.sync_spacetrack` once daily, scheduled **after 17:00 U
 3. Install dependencies with `uv sync`.
 4. Run `uv run python -m src.sync_spacetrack` after 17:00 UTC.
 5. Start the API with `uv run uvicorn src.main:app --reload`.
+6. In another terminal, run `cd frontend && bun install && bun run dev`. The frontend is served at `http://127.0.0.1:5173` and reads the API at `http://127.0.0.1:8000` by default.
 
 SQLAlchemy creates the tables from `src/models.py` when the API or sync starts. FastAPI's generated documentation is available at `/docs`. `compose.yaml` is for local development; use managed PostgreSQL credentials and backups for a hosted application.
 

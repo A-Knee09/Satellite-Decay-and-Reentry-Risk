@@ -61,7 +61,7 @@ export default function Overview() {
 
     <section className="home-data-note">
       <h2>WHERE THE DATA COMES FROM</h2>
-      <p>Records are pulled from Space-Track’s SATCAT catalog and decay feed, then stored in this project’s database. The catalog includes object names, types, launch and decay dates, country codes, and available orbit details. We refresh the catalog once daily after 17:00 UTC and check for decay updates daily.</p>
+      <p>Records are pulled from Space-Track’s SATCAT catalog and decay feed, then stored in this project’s database. The catalog includes object names, types, launch and decay dates, country codes, and available orbit details. During development, each feed can be synced manually, with a 24-hour minimum between successful syncs.</p>
       <p>These are catalog and reentry records, not a live sensor feed or a complete count of debris currently in orbit. Country codes describe catalog attribution and do not by themselves establish ownership or control.</p>
     </section>
 
@@ -85,7 +85,7 @@ export default function Overview() {
     </section>
 
     <section className="home-decay-note"><span>03 / ORBITAL DECAY</span><p><strong>Decay is a gradual loss of orbital energy.</strong> Atmospheric drag lowers an object’s orbit until it reenters. A decay record marks an exit from orbit; it does not count everything still up there.</p><Link to="/decays">BROWSE REENTRY RECORDS <span>↗</span></Link></section>
-    <div className="home-source-note">SOURCE DATA: SPACE-TRACK SATCAT + DECAY FEED <span>·</span> REFRESHED DAILY</div>
+    <div className="home-source-note">SOURCE DATA: SPACE-TRACK SATCAT + DECAY FEED <span>·</span> SYNCED TO PROJECT DATABASE</div>
   </div>;
 }
 

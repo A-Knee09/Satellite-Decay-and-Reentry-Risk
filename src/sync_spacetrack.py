@@ -137,8 +137,32 @@ def _decay_values(row: dict) -> dict | None:
     }
 
 
-def _upsert(session, model, rows: list[dict], key: str) -> int:
-    values = [value for row in rows if (value := key(row)) is not None]
+def _upsert(session, model, rows: list[dict], key) -> int:
+    # Space-Track can return multiple decay messages for the same NORAD ID.
+    # PostgreSQL cannot update the same conflict target twice in one INSERT,
+    # so reduce each batch to one row per primary key before issuing upserts.
+    deduplicated: dict[int, dict] = {}
+    for row in rows:
+        value = key(row)
+        if value is None:
+            continue
+        norad_cat_id = value["norad_cat_id"]
+        previous = deduplicated.get(norad_cat_id)
+        if previous is None:
+            deduplicated[norad_cat_id] = value
+            continue
+
+        previous_epoch = previous.get("msg_epoch")
+        current_epoch = value.get("msg_epoch")
+        # Keep the newest message for decay feeds. For SATCAT (which has no
+        # message epoch), the last occurrence in the response wins.
+        if (current_epoch is None and previous_epoch is None) or (
+            current_epoch is not None
+            and (previous_epoch is None or current_epoch >= previous_epoch)
+        ):
+            deduplicated[norad_cat_id] = value
+
+    values = list(deduplicated.values())
     if not values:
         return 0
     # Chunk large SATCAT result sets to keep statement and memory sizes bounded.
@@ -159,10 +183,6 @@ def _current_state(session, feed_name: str) -> SyncState | None:
     return session.get(SyncState, feed_name)
 
 
-def _satcat_window_open() -> bool:
-    return datetime.now(timezone.utc).hour >= 17
-
-
 def main() -> None:
     Base.metadata.create_all(bind=engine)
     now = datetime.now(timezone.utc)
@@ -173,16 +193,12 @@ def main() -> None:
         satcat_due = (
             (satcat_state is None or satcat_state.last_success_at is None
              or now - satcat_state.last_success_at >= timedelta(hours=24))
-            and _satcat_window_open()
         )
         watermark = decay_state.watermark if decay_state else None
 
     if not decay_due and not satcat_due:
         console.print("Both feeds were synced in the last 24 hours; skipping")
         return
-    if not _satcat_window_open() and (satcat_state is None or satcat_state.last_success_at is None
-                                      or now - satcat_state.last_success_at >= timedelta(hours=24)):
-        console.print("SATCAT refresh is held until after 17:00 UTC")
 
     session_http = _open_session()
     satellite_rows = fetch_satellites(session_http) if satcat_due else []

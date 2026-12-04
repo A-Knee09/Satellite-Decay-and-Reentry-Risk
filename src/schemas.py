@@ -58,6 +58,39 @@ class LaunchYearCount(BaseModel):
     count: int
 
 
+class SatelliteSummary(BaseModel):
+    total: int
+    with_decay_date: int
+    without_decay_date: int
+
+
+class SatelliteFilterOptions(BaseModel):
+    countries: list[str]
+    object_types: list[str]
+    launch_years: list[int]
+
+
+class SatelliteDistributionItem(BaseModel):
+    category: str
+    count: int
+
+
+class OrbitProfilePoint(BaseModel):
+    norad_cat_id: int
+    object_name: str | None
+    object_type: str | None
+    country: str | None
+    perigee_km: float
+    apogee_km: float
+    inclination_deg: float
+
+
+class OrbitProfile(BaseModel):
+    total_available: int
+    sampled: int
+    items: list[OrbitProfilePoint]
+
+
 class CountrySatelliteCount(BaseModel):
     country: str
     count: int

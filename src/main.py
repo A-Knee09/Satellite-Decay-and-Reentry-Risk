@@ -1,9 +1,10 @@
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.orm import Session
 
 from src.database import Base, engine, get_session, settings
@@ -18,6 +19,11 @@ from src.schemas import (
     LaunchYearCount,
     SatellitePage,
     SatelliteRead,
+    SatelliteFilterOptions,
+    SatelliteDistributionItem,
+    SatelliteSummary,
+    OrbitProfile,
+    OrbitProfilePoint,
     SyncFeedStatus,
 )
 
@@ -52,15 +58,12 @@ def health(session: Session = Depends(get_session)):
     return HealthResponse(status="ok", database="connected")
 
 
-@app.get("/api/v1/satellites", response_model=SatellitePage, tags=["satellites"])
-def list_satellites(
+def _satellite_filters(
     country: str | None = None,
     object_type: str | None = None,
-    launch_year: int | None = Query(default=None, ge=1957, le=2200),
+    launch_year: int | None = None,
     has_decayed: bool | None = None,
-    limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-    session: Session = Depends(get_session),
+    search: str | None = None,
 ):
     filters = []
     if country:
@@ -74,6 +77,28 @@ def list_satellites(
         filters.append(Satellite.decay_date.is_not(None))
     elif has_decayed is False:
         filters.append(Satellite.decay_date.is_(None))
+    if search:
+        term = f"%{search.strip()}%"
+        filters.append(
+            Satellite.object_name.ilike(term)
+            | cast(Satellite.norad_cat_id, String).ilike(term)
+            | Satellite.international_designator.ilike(term)
+        )
+    return filters
+
+
+@app.get("/api/v1/satellites", response_model=SatellitePage, tags=["satellites"])
+def list_satellites(
+    country: str | None = None,
+    object_type: str | None = None,
+    launch_year: int | None = Query(default=None, ge=1957, le=2200),
+    has_decayed: bool | None = None,
+    search: str | None = Query(default=None, min_length=1, max_length=100),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    session: Session = Depends(get_session),
+):
+    filters = _satellite_filters(country, object_type, launch_year, has_decayed, search)
 
     total = session.scalar(select(func.count()).select_from(Satellite).where(*filters)) or 0
     items = session.scalars(
@@ -81,6 +106,147 @@ def list_satellites(
         .limit(limit).offset(offset)
     ).all()
     return SatellitePage(total=total, limit=limit, offset=offset, items=items)
+
+
+@app.get(
+    "/api/v1/satellites/filters",
+    response_model=SatelliteFilterOptions,
+    tags=["satellites"],
+)
+def satellite_filter_options(session: Session = Depends(get_session)):
+    countries = session.scalars(
+        select(Satellite.country)
+        .where(Satellite.country.is_not(None))
+        .distinct()
+        .order_by(Satellite.country)
+    ).all()
+    object_types = session.scalars(
+        select(Satellite.object_type)
+        .where(Satellite.object_type.is_not(None))
+        .distinct()
+        .order_by(Satellite.object_type)
+    ).all()
+    launch_year_values = session.scalars(
+        select(func.extract("year", Satellite.launch_date))
+        .where(Satellite.launch_date.is_not(None))
+        .distinct()
+        .order_by(func.extract("year", Satellite.launch_date).desc())
+    ).all()
+    return SatelliteFilterOptions(
+        countries=list(countries),
+        object_types=list(object_types),
+        launch_years=[int(year) for year in launch_year_values],
+    )
+
+
+@app.get(
+    "/api/v1/analytics/satellites/summary",
+    response_model=SatelliteSummary,
+    tags=["analytics"],
+)
+def satellite_summary(
+    country: str | None = None,
+    object_type: str | None = None,
+    launch_year: int | None = Query(default=None, ge=1957, le=2200),
+    has_decayed: bool | None = None,
+    search: str | None = Query(default=None, min_length=1, max_length=100),
+    session: Session = Depends(get_session),
+):
+    filters = _satellite_filters(country, object_type, launch_year, has_decayed, search)
+    row = session.execute(
+        select(
+            func.count().label("total"),
+            func.count(Satellite.decay_date).label("with_decay_date"),
+            func.count().filter(Satellite.decay_date.is_(None)).label("without_decay_date"),
+        ).where(*filters)
+    ).one()
+    return SatelliteSummary(
+        total=row.total,
+        with_decay_date=row.with_decay_date,
+        without_decay_date=row.without_decay_date,
+    )
+
+
+@app.get(
+    "/api/v1/analytics/satellites/distribution",
+    response_model=list[SatelliteDistributionItem],
+    tags=["analytics"],
+)
+def satellite_distribution(
+    dimension: Literal["object_type", "country", "launch_year"],
+    country: str | None = None,
+    object_type: str | None = None,
+    launch_year: int | None = Query(default=None, ge=1957, le=2200),
+    has_decayed: bool | None = None,
+    search: str | None = Query(default=None, min_length=1, max_length=100),
+    limit: int = Query(default=12, ge=1, le=100),
+    session: Session = Depends(get_session),
+):
+    filters = _satellite_filters(country, object_type, launch_year, has_decayed, search)
+    if dimension == "object_type":
+        category = func.coalesce(Satellite.object_type, "Unknown").label("category")
+        ordering = func.count().desc()
+    elif dimension == "country":
+        category = func.coalesce(Satellite.country, "Unknown").label("category")
+        ordering = func.count().desc()
+    else:
+        category = func.extract("year", Satellite.launch_date).label("category")
+        filters.append(Satellite.launch_date.is_not(None))
+        ordering = category
+    rows = session.execute(
+        select(category, func.count().label("count"))
+        .where(*filters)
+        .group_by(category)
+        .order_by(category.desc() if dimension == "launch_year" else ordering)
+        .limit(limit)
+    ).all()
+    if dimension == "launch_year":
+        rows = sorted(rows, key=lambda row: row.category)
+    return [
+        SatelliteDistributionItem(
+            category=str(int(row.category)) if dimension == "launch_year" else row.category,
+            count=row.count,
+        )
+        for row in rows
+    ]
+
+
+@app.get(
+    "/api/v1/analytics/satellites/orbit-profile",
+    response_model=OrbitProfile,
+    tags=["analytics"],
+)
+def satellite_orbit_profile(
+    country: str | None = None,
+    object_type: str | None = None,
+    launch_year: int | None = Query(default=None, ge=1957, le=2200),
+    has_decayed: bool | None = None,
+    search: str | None = Query(default=None, min_length=1, max_length=100),
+    limit: int = Query(default=1200, ge=100, le=3000),
+    session: Session = Depends(get_session),
+):
+    filters = _satellite_filters(country, object_type, launch_year, has_decayed, search)
+    complete_orbit = (
+        Satellite.perigee_km.is_not(None),
+        Satellite.apogee_km.is_not(None),
+        Satellite.inclination_deg.is_not(None),
+    )
+    query = select(Satellite).where(*filters, *complete_orbit)
+    total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = session.scalars(query.order_by(func.random()).limit(limit)).all()
+    points = [
+        OrbitProfilePoint(
+            norad_cat_id=row.norad_cat_id,
+            object_name=row.object_name,
+            object_type=row.object_type,
+            country=row.country,
+            perigee_km=row.perigee_km,
+            apogee_km=row.apogee_km,
+            inclination_deg=row.inclination_deg,
+        )
+        for row in rows
+    ]
+    return OrbitProfile(total_available=total, sampled=len(points), items=points)
 
 
 @app.get("/api/v1/satellites/{norad_cat_id}", response_model=SatelliteRead, tags=["satellites"])

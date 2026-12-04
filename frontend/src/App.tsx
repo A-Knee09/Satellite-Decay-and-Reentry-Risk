@@ -1,5 +1,6 @@
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import Overview from "./pages/Overview";
+import Satellites from "./pages/Satellites";
 
 const navigation = [
   { to: "/", label: "Field guide", end: true },
@@ -12,7 +13,7 @@ const starColors = ["#ffffff", "#69aaff", "#ff5968", "#ffc16e"];
 export default function App() {
   const location = useLocation();
   const isHome = location.pathname === "/";
-  if (!isHome) {
+  if (!isHome && location.pathname !== "/satellites") {
     const pageName = location.pathname === "/satellites"
       ? "Satellite catalog"
       : location.pathname === "/decays"
@@ -51,6 +52,7 @@ export default function App() {
         <div className={`page-content${isHome ? " home-content" : ""}`}>
           <Routes>
             <Route path="/" element={<Overview />} />
+            <Route path="/satellites" element={<Satellites />} />
           </Routes>
         </div>
       </main>

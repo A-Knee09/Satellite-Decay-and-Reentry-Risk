@@ -4,7 +4,7 @@ The project explores satellites represented in Space-Track's catalog, with decay
 
 ## Data refresh cadence
 
-Run `uv run python -m src.sync_spacetrack` once daily, scheduled **after 17:00 UTC**. Space-Track guidance limits SATCAT retrieval to once per day after 17:00 UTC. The sync enforces a 24-hour minimum interval separately for both feeds. It refreshes the full SATCAT catalog once daily. Decay records use Space-Track's message/ingestion epoch with a seven-day overlap, so retries and recent backfills are upserted idempotently. The cadence is below the general API limit of fewer than 30 queries per minute and 300 per hour.
+Run `uv run python -m src.sync_spacetrack` manually during development. The sync enforces a 24-hour minimum interval separately for both feeds, but it does not currently restrict the time of day when SATCAT can be fetched. Before production, schedule the SATCAT refresh according to Space-Track guidance and review the API's current rate limits. Decay records use Space-Track's message/ingestion epoch with a seven-day overlap, so retries and recent backfills are upserted idempotently.
 
 ## Local setup
 
@@ -28,7 +28,8 @@ The source JSON columns preserve fields not yet represented as typed columns. Ca
 ## API endpoints
 
 - `GET /health`: checks the database connection.
-- `GET /api/v1/satellites`: paginated SATCAT records, optionally filtered by country, object type, launch year, or decay status.
+- `GET /api/v1/satellites`: paginated SATCAT records, optionally filtered by name/NORAD ID/designator, country, object type, launch year, or decay status.
+- `GET /api/v1/satellites/filters`: distinct country, object type, and launch year values available for catalog filters.
 - `GET /api/v1/satellites/{norad_cat_id}`: one catalog record.
 - `GET /api/v1/decays`: paginated events, optionally filtered by date range and country.
 - `GET /api/v1/decays/{norad_cat_id}`: one decay event.
@@ -36,6 +37,9 @@ The source JSON columns preserve fields not yet represented as typed columns. Ca
 - `GET /api/v1/analytics/decays/by-country`: decay counts grouped by country.
 - `GET /api/v1/analytics/satellites/by-launch-year`: catalog counts grouped by launch year.
 - `GET /api/v1/analytics/satellites/by-country`: catalog counts grouped by country.
+- `GET /api/v1/analytics/satellites/summary`: filtered catalog totals and decay-date counts.
+- `GET /api/v1/analytics/satellites/distribution`: filtered catalog distribution by object type, country, or launch year.
+- `GET /api/v1/analytics/satellites/orbit-profile`: sampled catalog records with perigee, apogee, and inclination for an orbital profile plot.
 - `GET /api/v1/sync-status`: per-feed sync time and watermark.
 
 ## Data models

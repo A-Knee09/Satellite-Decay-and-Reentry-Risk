@@ -2,9 +2,10 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { apiGet, formatDate, formatNumber, type Page, type Satellite } from "../api";
 
 type Tab = "objects" | "orbit" | "analysis";
-type Filters = { search: string; country: string; object_type: string; launch_year: string; has_decayed: string };
+type Filters = { search: string; country: string; object_type: string; launch_year_start: string; launch_year_end: string; has_decayed: string };
 type Summary = { total: number; with_decay_date: number; without_decay_date: number };
 type Distribution = { category: string; count: number };
+type SortField = "object_name" | "object_type" | "country" | "launch_date" | "perigee_km" | "decay_date";
 type FilterOptions = { countries: string[]; object_types: string[]; launch_years: number[] };
 type OrbitPoint = {
   norad_cat_id: number;
@@ -18,7 +19,7 @@ type OrbitPoint = {
 type OrbitProfile = { total_available: number; sampled: number; items: OrbitPoint[] };
 
 const PAGE_SIZE = 10;
-const EMPTY_FILTERS: Filters = { search: "", country: "", object_type: "", launch_year: "", has_decayed: "" };
+const EMPTY_FILTERS: Filters = { search: "", country: "", object_type: "", launch_year_start: "", launch_year_end: "", has_decayed: "" };
 
 function toParams(filters: Filters) {
   const params = new URLSearchParams();
@@ -37,6 +38,8 @@ export default function Satellites() {
   const [draft, setDraft] = useState(EMPTY_FILTERS);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [offset, setOffset] = useState(0);
+  const [sortBy, setSortBy] = useState<SortField | null>(null);
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
   const [rows, setRows] = useState<Page<Satellite> | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [profile, setProfile] = useState<OrbitProfile | null>(null);
@@ -57,6 +60,10 @@ export default function Satellites() {
       const params = toParams(filters);
       params.set("limit", String(PAGE_SIZE));
       params.set("offset", String(offset));
+      if (sortBy) {
+        params.set("sort_by", sortBy);
+        params.set("sort_order", sortOrder);
+      }
       const [page, totals] = await Promise.all([
         apiGet<Page<Satellite>>(`/satellites?${params}`, signal),
         apiGet<Summary>(`/analytics/satellites/summary?${filterQuery}`, signal),
@@ -69,7 +76,7 @@ export default function Satellites() {
     } finally {
       setLoading(false);
     }
-  }, [filters, filterQuery, offset]);
+  }, [filters, filterQuery, offset, sortBy, sortOrder]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -123,8 +130,24 @@ export default function Satellites() {
 
   function applyFilters(event: FormEvent) {
     event.preventDefault();
+    const firstYear = Number(draft.launch_year_start);
+    const lastYear = Number(draft.launch_year_end);
+    if (draft.launch_year_start && draft.launch_year_end && firstYear > lastYear) {
+      setError("The launch year start must be less than or equal to the end year.");
+      return;
+    }
+    setError("");
     setOffset(0);
     setFilters({ ...draft, search: draft.search.trim(), country: draft.country.trim(), object_type: draft.object_type.trim() });
+  }
+
+  function changeSort(field: SortField) {
+    setOffset(0);
+    if (sortBy === field) setSortOrder((current) => current === "asc" ? "desc" : "asc");
+    else {
+      setSortBy(field);
+      setSortOrder("asc");
+    }
   }
 
   function updateDraft(key: keyof Filters, value: string) {
@@ -154,17 +177,18 @@ export default function Satellites() {
     </section>
 
     <section className="catalog-summary" aria-label="Filtered catalog summary">
-      <div><span>OBJECTS MATCHING FILTERS</span><strong>{summary ? formatNumber(summary.total) : "—"}</strong></div>
-      <div><span>WITH A DECAY DATE</span><strong>{summary ? formatNumber(summary.with_decay_date) : "—"}</strong></div>
-      <div><span>WITHOUT A DECAY DATE</span><strong>{summary ? formatNumber(summary.without_decay_date) : "—"}</strong></div>
+      <div><span>OBJECTS MATCHING FILTERS</span><RollingCounter value={summary?.total ?? null} /></div>
+      <div><span>WITH A DECAY DATE</span><RollingCounter value={summary?.with_decay_date ?? null} /></div>
+      <div><span>WITHOUT A DECAY DATE</span><RollingCounter value={summary?.without_decay_date ?? null} /></div>
       <small>“No decay date” does not confirm an object is operational or currently in orbit.</small>
     </section>
 
     <form className="catalog-filters" onSubmit={applyFilters}>
       <label className="catalog-search">SEARCH NAME, NORAD ID, OR DESIGNATOR<input value={draft.search} onChange={(event) => updateDraft("search", event.target.value)} placeholder="e.g. ISS or 25544" /></label>
-      <label>COUNTRY<select value={draft.country} onChange={(event) => updateDraft("country", event.target.value)}><option value="">All countries</option>{filterOptions?.countries.map((country) => <option key={country} value={country}>{country}</option>)}</select></label>
+      <label className="country-filter">COUNTRY<select value={draft.country} onChange={(event) => updateDraft("country", event.target.value)}><option value="">All countries</option>{filterOptions?.countries.map((country) => <option key={country} value={country}>{country}</option>)}</select></label>
       <label>OBJECT TYPE<select value={draft.object_type} onChange={(event) => updateDraft("object_type", event.target.value)}><option value="">All types</option>{filterOptions?.object_types.map((objectType) => <option key={objectType} value={objectType}>{objectType}</option>)}</select></label>
-      <label>LAUNCH YEAR<select value={draft.launch_year} onChange={(event) => updateDraft("launch_year", event.target.value)}><option value="">All years</option>{filterOptions?.launch_years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>
+      <label>FROM YEAR<select value={draft.launch_year_start} onChange={(event) => updateDraft("launch_year_start", event.target.value)}><option value="">Any year</option>{filterOptions?.launch_years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>
+      <label>TO YEAR<select value={draft.launch_year_end} onChange={(event) => updateDraft("launch_year_end", event.target.value)}><option value="">Any year</option>{filterOptions?.launch_years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>
       <label>DECAY STATUS<select value={draft.has_decayed} onChange={(event) => updateDraft("has_decayed", event.target.value)}><option value="">All records</option><option value="false">No decay date</option><option value="true">Decay date recorded</option></select></label>
       <div className="catalog-filter-actions"><button type="submit" className="catalog-apply">APPLY FILTERS <span>→</span></button><button type="button" className="catalog-clear" onClick={() => { setDraft(EMPTY_FILTERS); setFilters(EMPTY_FILTERS); setOffset(0); }}>CLEAR</button></div>
     </form>
@@ -182,7 +206,14 @@ export default function Satellites() {
     {tab === "objects" && <section className="catalog-view" role="tabpanel">
       <div className="catalog-view-heading"><div><span>CATALOG RECORDS</span><h2>Objects</h2></div><small>{rows ? `${formatNumber(rows.total)} MATCHING RECORDS` : "LOADING RECORDS"}</small></div>
       {loading && !rows ? <div className="catalog-state">CONNECTING TO CATALOG…</div> : rows && rows.items.length === 0 ? <div className="catalog-state">No catalog records match these filters.</div> : rows && <>
-        <div className="catalog-table-scroll"><table className="catalog-table"><thead><tr><th>OBJECT</th><th>OBJECT TYPE</th><th>COUNTRY</th><th>LAUNCH</th><th>ORBIT</th><th>DECAY DATE</th></tr></thead><tbody>
+        <div className="catalog-table-scroll"><table className="catalog-table"><thead><tr>
+          <SortHeader label="OBJECT" field="object_name" activeField={sortBy} order={sortOrder} onSort={changeSort} />
+          <SortHeader label="OBJECT TYPE" field="object_type" activeField={sortBy} order={sortOrder} onSort={changeSort} />
+          <SortHeader label="COUNTRY" field="country" activeField={sortBy} order={sortOrder} onSort={changeSort} />
+          <SortHeader label="LAUNCH DATE" field="launch_date" activeField={sortBy} order={sortOrder} onSort={changeSort} />
+          <SortHeader label="ORBIT / PERIGEE" field="perigee_km" activeField={sortBy} order={sortOrder} onSort={changeSort} />
+          <SortHeader label="DECAY DATE" field="decay_date" activeField={sortBy} order={sortOrder} onSort={changeSort} />
+        </tr></thead><tbody>
           {rows.items.map((item) => <tr key={item.norad_cat_id}>
             <td><strong>{item.object_name || "UNKNOWN OBJECT"}</strong><small>NORAD {item.norad_cat_id} <i>·</i> {item.international_designator || "NO DESIGNATOR"}</small></td>
             <td><span className="catalog-type">{item.object_type || "UNKNOWN"}</span></td><td>{item.country || "—"}</td>
@@ -213,6 +244,60 @@ export default function Satellites() {
 
     <footer className="catalog-footnote">DATA: SPACE-TRACK SATCAT <span>·</span> FILTERS APPLY ACROSS ALL THREE VIEWS</footer>
   </div>;
+}
+
+function RollingCounter({ value }: { value: number | null }) {
+  const finalValue = value === null ? "—" : formatNumber(value);
+  const [display, setDisplay] = useState(finalValue);
+
+  useEffect(() => {
+    if (value === null) {
+      setDisplay("—");
+      return;
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setDisplay(finalValue);
+      return;
+    }
+
+    const duration = Math.min(3000, 1700 + Math.log10(value + 1) * 220);
+    let frameId = 0;
+    let startedAt: number | null = null;
+    setDisplay(formatNumber(0));
+    const countUp = (now: number) => {
+      startedAt ??= now;
+      const progress = Math.min((now - startedAt) / duration, 1);
+      const easedProgress = 1 - (1 - progress) ** 5;
+      setDisplay(formatNumber(Math.floor(value * easedProgress)));
+      if (progress < 1) frameId = window.requestAnimationFrame(countUp);
+      else setDisplay(finalValue);
+    };
+    frameId = window.requestAnimationFrame(countUp);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [finalValue, value]);
+
+  return <strong className="rolling-counter" aria-label={value === null ? "Loading count" : finalValue}>{display}</strong>;
+}
+
+function SortHeader({
+  label,
+  field,
+  activeField,
+  order,
+  onSort,
+}: {
+  label: string;
+  field: SortField;
+  activeField: SortField | null;
+  order: "asc" | "desc";
+  onSort: (field: SortField) => void;
+}) {
+  const active = activeField === field;
+  return <th aria-sort={active ? order === "asc" ? "ascending" : "descending" : "none"}>
+    <button type="button" className="catalog-sort-button" onClick={() => onSort(field)}>
+      {label}<span aria-hidden="true">{active ? order === "asc" ? "↑" : "↓" : "↕"}</span>
+    </button>
+  </th>;
 }
 
 function OrbitPlot({ profile }: { profile: OrbitProfile }) {

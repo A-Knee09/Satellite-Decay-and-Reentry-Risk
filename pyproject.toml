@@ -1,5 +1,5 @@
 [project]
-name = "satellite-decay-and-reentry-risk"
+name = "Specula-Orbis"
 version = "0.1.0"
 description = "Explore Space-Track satellite catalog and decay data"
 readme = "README.md"

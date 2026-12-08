@@ -166,3 +166,11 @@
 .field-guide-grid p{font-size:12px}
 @media(max-width:620px){.catalog-tablist button{font-size:10px}.catalog-active-filter{font-size:10px}.catalog-summary>div span{font-size:10px}.catalog-summary>small{font-size:11px}.field-guide-heading{font-size:10px}.field-guide-grid b{font-size:11px}.field-guide-grid p{font-size:12px}.catalog-view-heading>small{font-size:10px}.catalog-table th{font-size:10px}.catalog-table td{font-size:12px}.catalog-table td:first-child strong{font-size:12px}.catalog-table td:first-child small,.catalog-table td:nth-child(2) small{font-size:10px}.catalog-analysis-intro p,.orbit-explainer,.catalog-caveat{font-size:12px}.catalog-distribution h3{font-size:15px}.distribution-main>div{font-size:12px}.distribution-main small{font-size:11px}.distribution-empty{font-size:12px}.catalog-footnote{font-size:9px}}
 @media(prefers-reduced-motion:reduce){.distribution-main>i>b{animation:none;transform:none}}
+.catalog-filters{grid-template-columns:minmax(185px,1.45fr) minmax(175px,1.25fr) minmax(145px,1fr) repeat(3,minmax(100px,.72fr))}
+.catalog-filters .catalog-filter-actions{grid-column:1/-1;justify-content:flex-start;padding-top:2px}
+.catalog-sort-button{display:inline-flex;align-items:center;gap:7px;padding:3px 0;border:0;background:transparent;color:inherit;font:inherit;letter-spacing:inherit;cursor:pointer}
+.catalog-sort-button:hover{color:#fff;text-shadow:0 0 8px #fff8}
+.catalog-sort-button span{color:#fff;font-size:14px}
+.rolling-counter{display:block;width:max-content;max-width:100%;font:400 25px/1 ArrayRegular,"JetBrains Mono",monospace;text-shadow:0 0 8px #fff6}
+@media(max-width:900px){.catalog-filters{grid-template-columns:repeat(3,minmax(0,1fr))}.catalog-search{grid-column:span 2}.catalog-filters .catalog-filter-actions{grid-column:1/-1;justify-content:flex-start}}
+@media(max-width:620px){.catalog-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.catalog-filters .catalog-search{grid-column:1/-1}.catalog-filters .country-filter{grid-column:1/-1}.catalog-filters .catalog-filter-actions{grid-column:1/-1;justify-content:flex-start}.rolling-counter{font-size:19px}}

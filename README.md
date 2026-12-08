@@ -28,12 +28,12 @@ The source JSON columns preserve fields not yet represented as typed columns. Ca
 ## API endpoints
 
 - `GET /health`: checks the database connection.
-- `GET /api/v1/satellites`: paginated SATCAT records, optionally filtered by name/NORAD ID/designator, country, object type, launch year, or decay status.
+- `GET /api/v1/satellites`: paginated SATCAT records, optionally filtered by name/NORAD ID/designator, country, object type, launch-year range, or decay status; supports sorting by selected catalog columns.
 - `GET /api/v1/satellites/filters`: distinct country, object type, and launch year values available for catalog filters.
 - `GET /api/v1/satellites/{norad_cat_id}`: one catalog record.
 - `GET /api/v1/decays`: paginated events, optionally filtered by date range and country.
 - `GET /api/v1/decays/{norad_cat_id}`: one decay event.
-- `GET /api/v1/analytics/decays/by-year`: decay counts grouped by year.
+- `GET /api/v1/analytics/decays/by-year`: decay counts grouped by year, optionally filtered by country and event-time range.
 - `GET /api/v1/analytics/decays/by-country`: decay counts grouped by country.
 - `GET /api/v1/analytics/satellites/by-launch-year`: catalog counts grouped by launch year.
 - `GET /api/v1/analytics/satellites/by-country`: catalog counts grouped by country.

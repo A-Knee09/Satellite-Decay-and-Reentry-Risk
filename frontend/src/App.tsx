@@ -1,6 +1,7 @@
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import Overview from "./pages/Overview";
 import Satellites from "./pages/Satellites";
+import Decays from "./pages/Decays";
 
 const navigation = [
   { to: "/", label: "Field guide", end: true },
@@ -13,14 +14,8 @@ const starColors = ["#ffffff", "#69aaff", "#ff5968", "#ffc16e"];
 export default function App() {
   const location = useLocation();
   const isHome = location.pathname === "/";
-  if (!isHome && location.pathname !== "/satellites") {
-    const pageName = location.pathname === "/satellites"
-      ? "Satellite catalog"
-      : location.pathname === "/decays"
-        ? "Decay events"
-        : location.pathname === "/analytics"
-          ? "Analysis"
-          : "Not found";
+  if (!isHome && location.pathname !== "/satellites" && location.pathname !== "/decays") {
+    const pageName = location.pathname === "/analytics" ? "Analysis" : "Not found";
     return <JsonPage pageName={pageName} />;
   }
 
@@ -53,6 +48,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Overview />} />
             <Route path="/satellites" element={<Satellites />} />
+            <Route path="/decays" element={<Decays />} />
           </Routes>
         </div>
       </main>

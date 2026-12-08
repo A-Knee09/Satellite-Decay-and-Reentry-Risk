@@ -62,6 +62,8 @@ def _satellite_filters(
     country: str | None = None,
     object_type: str | None = None,
     launch_year: int | None = None,
+    launch_year_start: int | None = None,
+    launch_year_end: int | None = None,
     has_decayed: bool | None = None,
     search: str | None = None,
 ):
@@ -73,6 +75,12 @@ def _satellite_filters(
     if launch_year is not None:
         filters.extend((Satellite.launch_date >= date(launch_year, 1, 1),
                         Satellite.launch_date < date(launch_year + 1, 1, 1)))
+    if launch_year_start is not None and launch_year_end is not None and launch_year_start > launch_year_end:
+        raise HTTPException(status_code=422, detail="launch_year_start must not exceed launch_year_end")
+    if launch_year_start is not None:
+        filters.append(Satellite.launch_date >= date(launch_year_start, 1, 1))
+    if launch_year_end is not None:
+        filters.append(Satellite.launch_date < date(launch_year_end + 1, 1, 1))
     if has_decayed is True:
         filters.append(Satellite.decay_date.is_not(None))
     elif has_decayed is False:
@@ -92,17 +100,34 @@ def list_satellites(
     country: str | None = None,
     object_type: str | None = None,
     launch_year: int | None = Query(default=None, ge=1957, le=2200),
+    launch_year_start: int | None = Query(default=None, ge=1957, le=2200),
+    launch_year_end: int | None = Query(default=None, ge=1957, le=2200),
     has_decayed: bool | None = None,
     search: str | None = Query(default=None, min_length=1, max_length=100),
+    sort_by: Literal["object_name", "norad_cat_id", "object_type", "country", "launch_date", "perigee_km", "decay_date"] | None = None,
+    sort_order: Literal["asc", "desc"] = "asc",
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     session: Session = Depends(get_session),
 ):
-    filters = _satellite_filters(country, object_type, launch_year, has_decayed, search)
+    filters = _satellite_filters(
+        country, object_type, launch_year, launch_year_start, launch_year_end, has_decayed, search
+    )
 
     total = session.scalar(select(func.count()).select_from(Satellite).where(*filters)) or 0
+    sort_columns = {
+        "object_name": Satellite.object_name,
+        "norad_cat_id": Satellite.norad_cat_id,
+        "object_type": Satellite.object_type,
+        "country": Satellite.country,
+        "launch_date": Satellite.launch_date,
+        "perigee_km": Satellite.perigee_km,
+        "decay_date": Satellite.decay_date,
+    }
+    sort_column = sort_columns.get(sort_by or "norad_cat_id")
+    order_expression = sort_column.desc().nullslast() if sort_order == "desc" else sort_column.asc().nullslast()
     items = session.scalars(
-        select(Satellite).where(*filters).order_by(Satellite.norad_cat_id)
+        select(Satellite).where(*filters).order_by(order_expression, Satellite.norad_cat_id)
         .limit(limit).offset(offset)
     ).all()
     return SatellitePage(total=total, limit=limit, offset=offset, items=items)
@@ -148,11 +173,15 @@ def satellite_summary(
     country: str | None = None,
     object_type: str | None = None,
     launch_year: int | None = Query(default=None, ge=1957, le=2200),
+    launch_year_start: int | None = Query(default=None, ge=1957, le=2200),
+    launch_year_end: int | None = Query(default=None, ge=1957, le=2200),
     has_decayed: bool | None = None,
     search: str | None = Query(default=None, min_length=1, max_length=100),
     session: Session = Depends(get_session),
 ):
-    filters = _satellite_filters(country, object_type, launch_year, has_decayed, search)
+    filters = _satellite_filters(
+        country, object_type, launch_year, launch_year_start, launch_year_end, has_decayed, search
+    )
     row = session.execute(
         select(
             func.count().label("total"),
@@ -177,12 +206,16 @@ def satellite_distribution(
     country: str | None = None,
     object_type: str | None = None,
     launch_year: int | None = Query(default=None, ge=1957, le=2200),
+    launch_year_start: int | None = Query(default=None, ge=1957, le=2200),
+    launch_year_end: int | None = Query(default=None, ge=1957, le=2200),
     has_decayed: bool | None = None,
     search: str | None = Query(default=None, min_length=1, max_length=100),
     limit: int = Query(default=12, ge=1, le=100),
     session: Session = Depends(get_session),
 ):
-    filters = _satellite_filters(country, object_type, launch_year, has_decayed, search)
+    filters = _satellite_filters(
+        country, object_type, launch_year, launch_year_start, launch_year_end, has_decayed, search
+    )
     if dimension == "object_type":
         category = func.coalesce(Satellite.object_type, "Unknown").label("category")
         ordering = func.count().desc()
@@ -220,12 +253,16 @@ def satellite_orbit_profile(
     country: str | None = None,
     object_type: str | None = None,
     launch_year: int | None = Query(default=None, ge=1957, le=2200),
+    launch_year_start: int | None = Query(default=None, ge=1957, le=2200),
+    launch_year_end: int | None = Query(default=None, ge=1957, le=2200),
     has_decayed: bool | None = None,
     search: str | None = Query(default=None, min_length=1, max_length=100),
     limit: int = Query(default=1200, ge=100, le=3000),
     session: Session = Depends(get_session),
 ):
-    filters = _satellite_filters(country, object_type, launch_year, has_decayed, search)
+    filters = _satellite_filters(
+        country, object_type, launch_year, launch_year_start, launch_year_end, has_decayed, search
+    )
     complete_orbit = (
         Satellite.perigee_km.is_not(None),
         Satellite.apogee_km.is_not(None),
@@ -293,15 +330,29 @@ def get_decay(norad_cat_id: int, session: Session = Depends(get_session)):
 def decays_by_year(
     start_year: int = Query(default=1999, ge=1900, le=2200),
     end_year: int = Query(default=2100, ge=1900, le=2200),
+    country: str | None = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
     session: Session = Depends(get_session),
 ):
     if start_year > end_year:
         raise HTTPException(status_code=422, detail="start_year must not exceed end_year")
+    if start and end and start > end:
+        raise HTTPException(status_code=422, detail="start must not be after end")
     year_col = func.extract("year", DecayEvent.decay_epoch).label("year")
+    filters = [
+        DecayEvent.decay_epoch >= datetime(start_year, 1, 1, tzinfo=timezone.utc),
+        DecayEvent.decay_epoch < datetime(end_year + 1, 1, 1, tzinfo=timezone.utc),
+    ]
+    if start:
+        filters.append(DecayEvent.decay_epoch >= start)
+    if end:
+        filters.append(DecayEvent.decay_epoch < end)
+    if country:
+        filters.append(func.lower(DecayEvent.country) == country.lower())
     rows = session.execute(
         select(year_col, func.count().label("count"))
-        .where(DecayEvent.decay_epoch >= datetime(start_year, 1, 1, tzinfo=timezone.utc),
-               DecayEvent.decay_epoch < datetime(end_year + 1, 1, 1, tzinfo=timezone.utc))
+        .where(*filters)
         .group_by(year_col).order_by(year_col)
     ).all()
     return [DecayYearCount(year=int(year), count=count) for year, count in rows]

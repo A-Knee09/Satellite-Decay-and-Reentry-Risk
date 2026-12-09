@@ -53,6 +53,11 @@ class DecayYearCount(BaseModel):
     count: int
 
 
+class DecayMonthCount(BaseModel):
+    month: int
+    count: int
+
+
 class LaunchYearCount(BaseModel):
     year: int
     count: int
@@ -89,6 +94,63 @@ class OrbitProfile(BaseModel):
     total_available: int
     sampled: int
     items: list[OrbitProfilePoint]
+
+
+class LifetimeByType(BaseModel):
+    object_type: str
+    objects: int
+    median_days: float
+    mean_days: float
+
+
+class LifetimeByCategory(BaseModel):
+    category: str
+    objects: int
+    median_days: float
+    mean_days: float
+
+
+class LifetimeOrbitPoint(BaseModel):
+    norad_cat_id: int
+    object_name: str | None
+    object_type: str | None
+    lifetime_days: int
+    perigee_km: float
+    apogee_km: float
+    inclination_deg: float
+
+
+class LifetimeAnalysis(BaseModel):
+    measured_objects: int
+    median_lifetime_days: float | None
+    by_object_type: list[LifetimeByType]
+    by_rcs_size: list[LifetimeByCategory]
+    orbit_sample: list[LifetimeOrbitPoint]
+
+
+class DecayCompositionItem(BaseModel):
+    year: int
+    object_type: str
+    altitude_band: str
+    count: int
+
+
+class CoverageField(BaseModel):
+    name: str
+    available: int
+    total: int
+
+
+class CatalogSnapshotPoint(BaseModel):
+    captured_at: datetime
+    record_count: int
+    source: str
+
+
+class SatelliteDataCoverage(BaseModel):
+    fields: list[CoverageField]
+    latest_catalog_sync: datetime | None
+    snapshots: list[CatalogSnapshotPoint]
 
 
 class CountrySatelliteCount(BaseModel):

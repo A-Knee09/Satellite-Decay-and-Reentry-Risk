@@ -7,14 +7,38 @@ import math
 
 import requests
 from rich.console import Console
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from src.database import Base, SessionLocal, engine, settings
-from src.models import DecayEvent, Satellite, SyncState
+from src.models import (
+    DecayEvent,
+    Satellite,
+    SatelliteCatalogSnapshot,
+    SatelliteSnapshotRecord,
+    SyncState,
+)
 
 API_BASE_URL = "https://www.space-track.org"
 OVERLAP_DAYS = 7
+CATALOG_SNAPSHOT_INTERVAL = timedelta(days=7)
+SNAPSHOT_FIELDS = (
+    "norad_cat_id",
+    "international_designator",
+    "object_name",
+    "object_type",
+    "country",
+    "launch_date",
+    "launch_site",
+    "decay_date",
+    "period_minutes",
+    "inclination_deg",
+    "apogee_km",
+    "perigee_km",
+    "rcs_value",
+    "rcs_size",
+    "current_status",
+)
 console = Console()
 
 
@@ -183,35 +207,85 @@ def _current_state(session, feed_name: str) -> SyncState | None:
     return session.get(SyncState, feed_name)
 
 
+def _write_snapshot(session, rows: list[dict], captured_at: datetime, source: str) -> int:
+    unique: dict[int, dict] = {}
+    for row in rows:
+        value = _satellite_values(row) if "NORAD_CAT_ID" in row else row
+        if value is None:
+            continue
+        unique[value["norad_cat_id"]] = {field: value.get(field) for field in SNAPSHOT_FIELDS}
+
+    snapshot = SatelliteCatalogSnapshot(
+        captured_at=captured_at,
+        record_count=len(unique),
+        source=source,
+    )
+    session.add(snapshot)
+    session.flush()
+    values = [{"snapshot_id": snapshot.snapshot_id, **value} for value in unique.values()]
+    for start in range(0, len(values), 1000):
+        session.execute(insert(SatelliteSnapshotRecord).values(values[start : start + 1000]))
+    return len(values)
+
+
+def _current_catalog_snapshot_rows(session) -> list[dict]:
+    return [
+        {field: getattr(satellite, field) for field in SNAPSHOT_FIELDS}
+        for satellite in session.scalars(select(Satellite)).all()
+    ]
+
+
 def main() -> None:
     Base.metadata.create_all(bind=engine)
     now = datetime.now(timezone.utc)
     with SessionLocal() as session:
         decay_state = _current_state(session, "decay")
         satcat_state = _current_state(session, "satcat")
+        latest_snapshot_at = session.scalar(select(func.max(SatelliteCatalogSnapshot.captured_at)))
         decay_due = decay_state is None or decay_state.last_success_at is None or now - decay_state.last_success_at >= timedelta(hours=24)
         satcat_due = (
             (satcat_state is None or satcat_state.last_success_at is None
              or now - satcat_state.last_success_at >= timedelta(hours=24))
         )
+        snapshot_due = latest_snapshot_at is None or (
+            satcat_state is not None
+            and satcat_state.last_success_at is not None
+            and satcat_state.last_success_at - latest_snapshot_at >= CATALOG_SNAPSHOT_INTERVAL
+        )
         watermark = decay_state.watermark if decay_state else None
 
-    if not decay_due and not satcat_due:
-        console.print("Both feeds were synced in the last 24 hours; skipping")
+    if not decay_due and not satcat_due and not snapshot_due:
+        console.print("Both feeds are current and the weekly catalog snapshot is up to date; skipping")
         return
 
-    session_http = _open_session()
+    session_http = _open_session() if decay_due or satcat_due else None
     satellite_rows = fetch_satellites(session_http) if satcat_due else []
     decay_rows = fetch_decays(session_http, watermark) if decay_due else []
+    if satcat_due and not satellite_rows:
+        raise RuntimeError("Space-Track returned an empty SATCAT feed; refusing to mark it synced or snapshot it")
 
     with SessionLocal.begin() as session:
         if satcat_due:
             received = _upsert(session, Satellite, satellite_rows, _satellite_values)
+            if snapshot_due:
+                captured_at = datetime.now(timezone.utc)
+                snapshot_count = _write_snapshot(session, satellite_rows, captured_at, "satcat_feed")
+            else:
+                snapshot_count = 0
             state = _current_state(session, "satcat") or SyncState(feed_name="satcat")
-            state.last_success_at = datetime.now(timezone.utc)
+            state.last_success_at = captured_at if snapshot_count else datetime.now(timezone.utc)
             state.records_received = received
             state.last_error = None
             session.add(state)
+        elif snapshot_due and satcat_state and satcat_state.last_success_at:
+            snapshot_count = _write_snapshot(
+                session,
+                _current_catalog_snapshot_rows(session),
+                satcat_state.last_success_at,
+                "database_baseline",
+            )
+        else:
+            snapshot_count = 0
         if decay_due:
             received = _upsert(session, DecayEvent, decay_rows, _decay_values)
             valid = [value for row in decay_rows if (value := _decay_values(row)) is not None]
@@ -223,7 +297,13 @@ def main() -> None:
             state.last_error = None
             session.add(state)
 
-    console.print(f"Synced {len(satellite_rows)} SATCAT rows and {len(decay_rows)} decay rows")
+    if snapshot_due and not satcat_due and not decay_due:
+        console.print(f"Stored a baseline catalog snapshot with {snapshot_count} SATCAT records")
+    else:
+        console.print(
+            f"Synced {len(satellite_rows)} SATCAT rows and {len(decay_rows)} decay rows; "
+            f"stored {snapshot_count} catalog snapshot records"
+        )
 
 
 if __name__ == "__main__":

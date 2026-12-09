@@ -11,6 +11,7 @@ import "./app-shell.css";
 import "./home-space.css";
 import "./catalog.css";
 import "./reentries.css";
+import "./analysis.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

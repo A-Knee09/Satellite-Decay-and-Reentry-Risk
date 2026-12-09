@@ -4,17 +4,18 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import String, cast, case, func, select
 from sqlalchemy.orm import Session
 
 from src.database import Base, engine, get_session, settings
-from src.models import DecayEvent, Satellite, SyncState
+from src.models import DecayEvent, Satellite, SatelliteCatalogSnapshot, SyncState
 from src.schemas import (
     CountrySatelliteCount,
     CountryDecayCount,
     DecayEventPage,
     DecayEventRead,
     DecayYearCount,
+    DecayMonthCount,
     HealthResponse,
     LaunchYearCount,
     SatellitePage,
@@ -24,6 +25,14 @@ from src.schemas import (
     SatelliteSummary,
     OrbitProfile,
     OrbitProfilePoint,
+    LifetimeAnalysis,
+    LifetimeByType,
+    LifetimeByCategory,
+    LifetimeOrbitPoint,
+    DecayCompositionItem,
+    CoverageField,
+    CatalogSnapshotPoint,
+    SatelliteDataCoverage,
     SyncFeedStatus,
 )
 
@@ -197,6 +206,119 @@ def satellite_summary(
 
 
 @app.get(
+    "/api/v1/analytics/satellites/lifetimes",
+    response_model=LifetimeAnalysis,
+    tags=["analytics"],
+)
+def satellite_lifetime_analysis(
+    country: str | None = None,
+    object_type: str | None = None,
+    launch_year_start: int | None = Query(default=None, ge=1957, le=2200),
+    launch_year_end: int | None = Query(default=None, ge=1957, le=2200),
+    session: Session = Depends(get_session),
+):
+    """Describe recorded launch-to-decay durations and their association with catalog orbit values."""
+    filters = _satellite_filters(
+        country=country,
+        object_type=object_type,
+        launch_year_start=launch_year_start,
+        launch_year_end=launch_year_end,
+    )
+    if launch_year_start is not None and launch_year_end is not None and launch_year_start > launch_year_end:
+        raise HTTPException(status_code=422, detail="launch_year_start must not exceed launch_year_end")
+    filters.extend((
+        Satellite.launch_date.is_not(None),
+        Satellite.decay_date.is_not(None),
+        Satellite.decay_date >= Satellite.launch_date,
+    ))
+    lifetime_days = (Satellite.decay_date - Satellite.launch_date).label("lifetime_days")
+    measured = session.scalar(
+        select(func.count()).select_from(Satellite).where(*filters)
+    ) or 0
+    median = session.scalar(
+        select(func.percentile_cont(0.5).within_group(lifetime_days)).select_from(Satellite).where(*filters)
+    )
+    group_type = func.coalesce(Satellite.object_type, "Unknown").label("object_type")
+    grouped = session.execute(
+        select(
+            group_type,
+            func.count().label("objects"),
+            func.percentile_cont(0.5).within_group(lifetime_days).label("median_days"),
+            func.avg(lifetime_days).label("mean_days"),
+        )
+        .where(*filters)
+        .group_by(group_type)
+        .order_by(func.count().desc(), group_type)
+    ).all()
+    rcs_size = func.coalesce(Satellite.rcs_size, "Unknown").label("category")
+    size_rows = session.execute(
+        select(
+            rcs_size,
+            func.count().label("objects"),
+            func.percentile_cont(0.5).within_group(lifetime_days).label("median_days"),
+            func.avg(lifetime_days).label("mean_days"),
+        )
+        .where(*filters)
+        .group_by(rcs_size)
+        .order_by(func.count().desc(), rcs_size)
+    ).all()
+
+    orbit_filters = [*filters,
+        Satellite.perigee_km.is_not(None),
+        Satellite.apogee_km.is_not(None),
+        Satellite.inclination_deg.is_not(None),
+    ]
+    orbit_rows = session.execute(
+        select(
+            Satellite.norad_cat_id,
+            Satellite.object_name,
+            Satellite.object_type,
+            lifetime_days,
+            Satellite.perigee_km,
+            Satellite.apogee_km,
+            Satellite.inclination_deg,
+        )
+        .where(*orbit_filters)
+        .order_by(func.random())
+        .limit(500)
+    ).all()
+    return LifetimeAnalysis(
+        measured_objects=measured,
+        median_lifetime_days=float(median) if median is not None else None,
+        by_object_type=[
+            LifetimeByType(
+                object_type=row.object_type,
+                objects=row.objects,
+                median_days=float(row.median_days),
+                mean_days=float(row.mean_days),
+            )
+            for row in grouped
+        ],
+        by_rcs_size=[
+            LifetimeByCategory(
+                category=row.category,
+                objects=row.objects,
+                median_days=float(row.median_days),
+                mean_days=float(row.mean_days),
+            )
+            for row in size_rows
+        ],
+        orbit_sample=[
+            LifetimeOrbitPoint(
+                norad_cat_id=row.norad_cat_id,
+                object_name=row.object_name,
+                object_type=row.object_type,
+                lifetime_days=row.lifetime_days,
+                perigee_km=row.perigee_km,
+                apogee_km=row.apogee_km,
+                inclination_deg=row.inclination_deg,
+            )
+            for row in orbit_rows
+        ],
+    )
+
+
+@app.get(
     "/api/v1/analytics/satellites/distribution",
     response_model=list[SatelliteDistributionItem],
     tags=["analytics"],
@@ -358,6 +480,79 @@ def decays_by_year(
     return [DecayYearCount(year=int(year), count=count) for year, count in rows]
 
 
+@app.get(
+    "/api/v1/analytics/decays/by-month",
+    response_model=list[DecayMonthCount],
+    tags=["analytics"],
+)
+def decays_by_month(
+    start_year: int = Query(default=1999, ge=1900, le=2200),
+    end_year: int = Query(default=2100, ge=1900, le=2200),
+    country: str | None = None,
+    session: Session = Depends(get_session),
+):
+    if start_year > end_year:
+        raise HTTPException(status_code=422, detail="start_year must not exceed end_year")
+    month_col = func.extract("month", DecayEvent.decay_epoch).label("month")
+    filters = [
+        DecayEvent.decay_epoch >= datetime(start_year, 1, 1, tzinfo=timezone.utc),
+        DecayEvent.decay_epoch < datetime(end_year + 1, 1, 1, tzinfo=timezone.utc),
+    ]
+    if country:
+        filters.append(func.lower(DecayEvent.country) == country.lower())
+    rows = session.execute(
+        select(month_col, func.count().label("count"))
+        .where(*filters)
+        .group_by(month_col)
+        .order_by(month_col)
+    ).all()
+    return [DecayMonthCount(month=int(month), count=count) for month, count in rows]
+
+
+@app.get(
+    "/api/v1/analytics/decays/composition",
+    response_model=list[DecayCompositionItem],
+    tags=["analytics"],
+)
+def decays_by_composition(
+    start_year: int = Query(default=1999, ge=1900, le=2200),
+    end_year: int = Query(default=2100, ge=1900, le=2200),
+    country: str | None = None,
+    session: Session = Depends(get_session),
+):
+    if start_year > end_year:
+        raise HTTPException(status_code=422, detail="start_year must not exceed end_year")
+    year_col = func.extract("year", DecayEvent.decay_epoch).label("year")
+    mean_altitude = (Satellite.apogee_km + Satellite.perigee_km) / 2
+    altitude_band = case(
+        (Satellite.apogee_km.is_(None) | Satellite.perigee_km.is_(None), "Unknown orbit"),
+        (mean_altitude < 2000, "Below 2,000 km"),
+        (mean_altitude < 35786, "2,000–35,786 km"),
+        (mean_altitude <= 36000, "Near GEO altitude"),
+        else_="Above 36,000 km",
+    ).label("altitude_band")
+    object_type = func.coalesce(Satellite.object_type, "Unknown").label("object_type")
+    filters = [
+        DecayEvent.decay_epoch >= datetime(start_year, 1, 1, tzinfo=timezone.utc),
+        DecayEvent.decay_epoch < datetime(end_year + 1, 1, 1, tzinfo=timezone.utc),
+    ]
+    if country:
+        filters.append(func.lower(DecayEvent.country) == country.lower())
+    rows = session.execute(
+        select(year_col, object_type, altitude_band, func.count().label("count"))
+        .select_from(DecayEvent)
+        .outerjoin(Satellite, Satellite.norad_cat_id == DecayEvent.norad_cat_id)
+        .where(*filters)
+        .group_by(year_col, object_type, altitude_band)
+        .order_by(year_col, object_type, altitude_band)
+    ).all()
+    return [
+        DecayCompositionItem(year=int(row.year), object_type=row.object_type,
+                             altitude_band=row.altitude_band, count=row.count)
+        for row in rows
+    ]
+
+
 @app.get("/api/v1/analytics/decays/by-country", response_model=list[CountryDecayCount], tags=["analytics"])
 def decays_by_country(
     limit: int = Query(default=50, ge=1, le=250), session: Session = Depends(get_session)
@@ -374,15 +569,21 @@ def decays_by_country(
 def satellites_by_launch_year(
     start_year: int = Query(default=1957, ge=1900, le=2200),
     end_year: int = Query(default=2100, ge=1900, le=2200),
+    country: str | None = None,
     session: Session = Depends(get_session),
 ):
     if start_year > end_year:
         raise HTTPException(status_code=422, detail="start_year must not exceed end_year")
     year_col = func.extract("year", Satellite.launch_date).label("year")
+    filters = [
+        Satellite.launch_date >= date(start_year, 1, 1),
+        Satellite.launch_date < date(end_year + 1, 1, 1),
+    ]
+    if country:
+        filters.append(func.lower(Satellite.country) == country.lower())
     rows = session.execute(
         select(year_col, func.count().label("count"))
-        .where(Satellite.launch_date >= date(start_year, 1, 1),
-               Satellite.launch_date < date(end_year + 1, 1, 1))
+        .where(*filters)
         .group_by(year_col).order_by(year_col)
     ).all()
     return [LaunchYearCount(year=int(year), count=count) for year, count in rows]
@@ -403,3 +604,48 @@ def satellites_by_country(
 @app.get("/api/v1/sync-status", response_model=list[SyncFeedStatus], tags=["system"])
 def sync_status(session: Session = Depends(get_session)):
     return session.scalars(select(SyncState).order_by(SyncState.feed_name)).all()
+
+
+@app.get(
+    "/api/v1/analytics/satellites/coverage",
+    response_model=SatelliteDataCoverage,
+    tags=["analytics"],
+)
+def satellite_data_coverage(session: Session = Depends(get_session)):
+    columns = [
+        ("Object class", Satellite.object_type),
+        ("Country attribution", Satellite.country),
+        ("Launch date", Satellite.launch_date),
+        ("Decay date", Satellite.decay_date),
+        ("Launch site", Satellite.launch_site),
+        ("Orbital period", Satellite.period_minutes),
+        ("Inclination", Satellite.inclination_deg),
+        ("Apogee", Satellite.apogee_km),
+        ("Perigee", Satellite.perigee_km),
+        ("RCS size class", Satellite.rcs_size),
+    ]
+    selected = [func.count().label("total")]
+    selected.extend(func.count(column).label(f"field_{index}") for index, (_, column) in enumerate(columns))
+    row = session.execute(select(*selected).select_from(Satellite)).one()
+    fields = [
+        CoverageField(name=name, available=getattr(row, f"field_{index}"), total=row.total)
+        for index, (name, _) in enumerate(columns)
+    ]
+    latest_sync = session.get(SyncState, "satcat")
+    snapshots = session.scalars(
+        select(SatelliteCatalogSnapshot)
+        .order_by(SatelliteCatalogSnapshot.captured_at.desc())
+        .limit(104)
+    ).all()
+    return SatelliteDataCoverage(
+        fields=fields,
+        latest_catalog_sync=latest_sync.last_success_at if latest_sync else None,
+        snapshots=[
+            CatalogSnapshotPoint(
+                captured_at=snapshot.captured_at,
+                record_count=snapshot.record_count,
+                source=snapshot.source,
+            )
+            for snapshot in reversed(snapshots)
+        ],
+    )

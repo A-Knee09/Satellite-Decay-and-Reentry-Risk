@@ -2,6 +2,7 @@ import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import Overview from "./pages/Overview";
 import Satellites from "./pages/Satellites";
 import Decays from "./pages/Decays";
+import Analytics from "./pages/Analytics";
 
 const navigation = [
   { to: "/", label: "Field guide", end: true },
@@ -14,9 +15,8 @@ const starColors = ["#ffffff", "#69aaff", "#ff5968", "#ffc16e"];
 export default function App() {
   const location = useLocation();
   const isHome = location.pathname === "/";
-  if (!isHome && location.pathname !== "/satellites" && location.pathname !== "/decays") {
-    const pageName = location.pathname === "/analytics" ? "Analysis" : "Not found";
-    return <JsonPage pageName={pageName} />;
+  if (!isHome && location.pathname !== "/satellites" && location.pathname !== "/decays" && location.pathname !== "/analytics") {
+    return <JsonPage pageName="Not found" />;
   }
 
   return (
@@ -30,7 +30,6 @@ export default function App() {
       </div>
       <header className="site-header">
         <Link className="brand" to="/" aria-label="Specula Orbis home">
-          <span className="brand-mark"><span /></span>
           <span><strong>SPECULA ORBIS</strong><small>EARTH ORBIT OBSERVATORY</small></span>
         </Link>
         <nav className="primary-nav" aria-label="Main navigation">
@@ -40,15 +39,15 @@ export default function App() {
             </NavLink>
           ))}
         </nav>
-        <a className="docs-link" href="http://127.0.0.1:8000/docs" target="_blank" rel="noreferrer">API <span>↗</span></a>
       </header>
 
       <main className="main-area">
-        <div className={`page-content${isHome ? " home-content" : ""}`}>
+        <div key={location.pathname} className={`page-content route-fade-in${isHome ? " home-content" : ""}`}>
           <Routes>
             <Route path="/" element={<Overview />} />
             <Route path="/satellites" element={<Satellites />} />
             <Route path="/decays" element={<Decays />} />
+            <Route path="/analytics" element={<Analytics />} />
           </Routes>
         </div>
       </main>

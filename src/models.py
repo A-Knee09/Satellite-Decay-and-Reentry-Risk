@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Date, DateTime, Float, Index, String, Text, func
+from sqlalchemy import BigInteger, Date, DateTime, Float, ForeignKey, Index, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -40,6 +40,48 @@ class Satellite(Base):
     fetched_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
+
+class SatelliteCatalogSnapshot(Base):
+    """Manifest for a periodic local catalog snapshot."""
+
+    __tablename__ = "satellite_catalog_snapshots"
+
+    snapshot_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, unique=True)
+    record_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class SatelliteSnapshotRecord(Base):
+    """Typed SATCAT fields retained for one object at one snapshot time."""
+
+    __tablename__ = "satellite_snapshot_records"
+    __table_args__ = (
+        Index("ix_snapshot_records_country", "snapshot_id", "country"),
+        Index("ix_snapshot_records_type", "snapshot_id", "object_type"),
+    )
+
+    snapshot_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("satellite_catalog_snapshots.snapshot_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    norad_cat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    international_designator: Mapped[str | None] = mapped_column(String(32))
+    object_name: Mapped[str | None] = mapped_column(Text)
+    object_type: Mapped[str | None] = mapped_column(String(64))
+    country: Mapped[str | None] = mapped_column(String(64))
+    launch_date: Mapped[date | None] = mapped_column(Date)
+    launch_site: Mapped[str | None] = mapped_column(String(64))
+    decay_date: Mapped[date | None] = mapped_column(Date)
+    period_minutes: Mapped[float | None] = mapped_column(Float)
+    inclination_deg: Mapped[float | None] = mapped_column(Float)
+    apogee_km: Mapped[float | None] = mapped_column(Float)
+    perigee_km: Mapped[float | None] = mapped_column(Float)
+    rcs_value: Mapped[float | None] = mapped_column(Float)
+    rcs_size: Mapped[str | None] = mapped_column(String(32))
+    current_status: Mapped[str | None] = mapped_column(String(32))
 
 
 class DecayEvent(Base):

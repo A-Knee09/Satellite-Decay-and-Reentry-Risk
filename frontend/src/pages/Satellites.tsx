@@ -21,6 +21,14 @@ type OrbitProfile = { total_available: number; sampled: number; items: OrbitPoin
 const PAGE_SIZE = 10;
 const EMPTY_FILTERS: Filters = { search: "", country: "", object_type: "", launch_year_start: "", launch_year_end: "", has_decayed: "" };
 
+function objectTypeTone(objectType: string | null) {
+  const type = (objectType ?? "").toUpperCase();
+  if (type.includes("PAYLOAD")) return "payload";
+  if (type.includes("ROCKET")) return "rocket";
+  if (type.includes("DEBRIS")) return "debris";
+  return "other";
+}
+
 function toParams(filters: Filters) {
   const params = new URLSearchParams();
   Object.entries(filters).forEach(([key, value]) => {
@@ -203,7 +211,7 @@ export default function Satellites() {
 
     {error && <div className="catalog-error" role="alert">DATA REQUEST FAILED · {error} <button onClick={() => tab === "objects" ? void loadObjects() : setRefreshKey((value) => value + 1)}>RETRY</button></div>}
 
-    {tab === "objects" && <section className="catalog-view" role="tabpanel">
+    {tab === "objects" && <section className="catalog-view catalog-fade-in" role="tabpanel">
       <div className="catalog-view-heading"><div><span>CATALOG RECORDS</span><h2>Objects</h2></div><small>{rows ? `${formatNumber(rows.total)} MATCHING RECORDS` : "LOADING RECORDS"}</small></div>
       {loading && !rows ? <div className="catalog-state">CONNECTING TO CATALOG…</div> : rows && rows.items.length === 0 ? <div className="catalog-state">No catalog records match these filters.</div> : rows && <>
         <div className="catalog-table-scroll"><table className="catalog-table"><thead><tr>
@@ -216,7 +224,7 @@ export default function Satellites() {
         </tr></thead><tbody>
           {rows.items.map((item) => <tr key={item.norad_cat_id}>
             <td><strong>{item.object_name || "UNKNOWN OBJECT"}</strong><small>NORAD {item.norad_cat_id} <i>·</i> {item.international_designator || "NO DESIGNATOR"}</small></td>
-            <td><span className="catalog-type">{item.object_type || "UNKNOWN"}</span></td><td>{item.country || "—"}</td>
+            <td><span className={`catalog-type ${objectTypeTone(item.object_type)}`}>{item.object_type || "UNKNOWN"}</span></td><td>{item.country || "—"}</td>
             <td>{formatDate(item.launch_date)}</td>
             <td>{item.perigee_km == null || item.apogee_km == null ? "—" : <><strong>{formatNumber(item.perigee_km)} / {formatNumber(item.apogee_km)} km</strong><small>PERIGEE / APOGEE{item.inclination_deg == null ? "" : ` · ${formatNumber(item.inclination_deg)}° INC.`}</small></>}</td>
             <td>{formatDate(item.decay_date)}</td>

@@ -10,7 +10,7 @@ from rich.console import Console
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
-from src.database import Base, SessionLocal, engine, settings
+from src.database import SessionLocal, settings
 from src.models import (
     DecayEvent,
     Satellite,
@@ -235,17 +235,30 @@ def _current_catalog_snapshot_rows(session) -> list[dict]:
     ]
 
 
+def _record_sync_failure(feed_names: list[str], error: Exception) -> None:
+    message = f"{type(error).__name__}: {error}"[:4000]
+    with SessionLocal.begin() as session:
+        for feed_name in feed_names:
+            state = _current_state(session, feed_name) or SyncState(feed_name=feed_name)
+            state.last_error = message
+            session.add(state)
+
+
 def main() -> None:
-    Base.metadata.create_all(bind=engine)
     now = datetime.now(timezone.utc)
+    minimum_interval = timedelta(hours=settings.spacetrack_min_sync_interval_hours)
     with SessionLocal() as session:
         decay_state = _current_state(session, "decay")
         satcat_state = _current_state(session, "satcat")
         latest_snapshot_at = session.scalar(select(func.max(SatelliteCatalogSnapshot.captured_at)))
-        decay_due = decay_state is None or decay_state.last_success_at is None or now - decay_state.last_success_at >= timedelta(hours=24)
+        decay_due = (
+            decay_state is None
+            or decay_state.last_success_at is None
+            or now - decay_state.last_success_at >= minimum_interval
+        )
         satcat_due = (
             (satcat_state is None or satcat_state.last_success_at is None
-             or now - satcat_state.last_success_at >= timedelta(hours=24))
+             or now - satcat_state.last_success_at >= minimum_interval)
         )
         snapshot_due = latest_snapshot_at is None or (
             satcat_state is not None
@@ -258,44 +271,52 @@ def main() -> None:
         console.print("Both feeds are current and the weekly catalog snapshot is up to date; skipping")
         return
 
-    session_http = _open_session() if decay_due or satcat_due else None
-    satellite_rows = fetch_satellites(session_http) if satcat_due else []
-    decay_rows = fetch_decays(session_http, watermark) if decay_due else []
-    if satcat_due and not satellite_rows:
-        raise RuntimeError("Space-Track returned an empty SATCAT feed; refusing to mark it synced or snapshot it")
+    attempted_feeds = [name for name, due in (("satcat", satcat_due), ("decay", decay_due)) if due]
+    try:
+        if decay_due or satcat_due:
+            with _open_session() as session_http:
+                satellite_rows = fetch_satellites(session_http) if satcat_due else []
+                decay_rows = fetch_decays(session_http, watermark) if decay_due else []
+        else:
+            satellite_rows, decay_rows = [], []
+        if satcat_due and not satellite_rows:
+            raise RuntimeError("Space-Track returned an empty SATCAT feed; refusing to mark it synced or snapshot it")
 
-    with SessionLocal.begin() as session:
-        if satcat_due:
-            received = _upsert(session, Satellite, satellite_rows, _satellite_values)
-            if snapshot_due:
-                captured_at = datetime.now(timezone.utc)
-                snapshot_count = _write_snapshot(session, satellite_rows, captured_at, "satcat_feed")
+        with SessionLocal.begin() as session:
+            if satcat_due:
+                received = _upsert(session, Satellite, satellite_rows, _satellite_values)
+                if snapshot_due:
+                    captured_at = datetime.now(timezone.utc)
+                    snapshot_count = _write_snapshot(session, satellite_rows, captured_at, "satcat_feed")
+                else:
+                    snapshot_count = 0
+                state = _current_state(session, "satcat") or SyncState(feed_name="satcat")
+                state.last_success_at = captured_at if snapshot_count else datetime.now(timezone.utc)
+                state.records_received = received
+                state.last_error = None
+                session.add(state)
+            elif snapshot_due and satcat_state and satcat_state.last_success_at:
+                snapshot_count = _write_snapshot(
+                    session,
+                    _current_catalog_snapshot_rows(session),
+                    satcat_state.last_success_at,
+                    "database_baseline",
+                )
             else:
                 snapshot_count = 0
-            state = _current_state(session, "satcat") or SyncState(feed_name="satcat")
-            state.last_success_at = captured_at if snapshot_count else datetime.now(timezone.utc)
-            state.records_received = received
-            state.last_error = None
-            session.add(state)
-        elif snapshot_due and satcat_state and satcat_state.last_success_at:
-            snapshot_count = _write_snapshot(
-                session,
-                _current_catalog_snapshot_rows(session),
-                satcat_state.last_success_at,
-                "database_baseline",
-            )
-        else:
-            snapshot_count = 0
-        if decay_due:
-            received = _upsert(session, DecayEvent, decay_rows, _decay_values)
-            valid = [value for row in decay_rows if (value := _decay_values(row)) is not None]
-            newest = max((row["msg_epoch"] for row in valid if row["msg_epoch"]), default=None)
-            state = _current_state(session, "decay") or SyncState(feed_name="decay")
-            state.last_success_at = datetime.now(timezone.utc)
-            state.watermark = max(state.watermark, newest) if state.watermark and newest else (newest or state.watermark)
-            state.records_received = received
-            state.last_error = None
-            session.add(state)
+            if decay_due:
+                received = _upsert(session, DecayEvent, decay_rows, _decay_values)
+                valid = [value for row in decay_rows if (value := _decay_values(row)) is not None]
+                newest = max((row["msg_epoch"] for row in valid if row["msg_epoch"]), default=None)
+                state = _current_state(session, "decay") or SyncState(feed_name="decay")
+                state.last_success_at = datetime.now(timezone.utc)
+                state.watermark = max(state.watermark, newest) if state.watermark and newest else (newest or state.watermark)
+                state.records_received = received
+                state.last_error = None
+                session.add(state)
+    except Exception as exc:
+        _record_sync_failure(attempted_feeds, exc)
+        raise
 
     if snapshot_due and not satcat_due and not decay_due:
         console.print(f"Stored a baseline catalog snapshot with {snapshot_count} SATCAT records")

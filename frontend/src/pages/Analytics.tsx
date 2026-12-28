@@ -231,7 +231,8 @@ function StackedEras({ rows, dimension, colors }: { rows: Composition[]; dimensi
       const era = row.year < 2000 ? "1999" : `${Math.floor(row.year / 10) * 10}s`;
       const category = row[dimension];
       const values: Record<string, string | number> = map.get(era) ?? { era };
-      values[category] = (values[category] ?? 0) + row.count;
+      const current = values[category];
+      values[category] = (typeof current === "number" ? current : 0) + row.count;
       map.set(era, values);
     });
     return { eras: [...map.values()], categories: [...new Set(rows.map((row) => row[dimension]))] };

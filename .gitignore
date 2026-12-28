@@ -21,8 +21,9 @@ dist/
 # Jupyter
 .ipynb_checkpoints/
 
-# Frontend dependencies and generated bundles (for future React app)
+# Frontend dependencies and generated bundles
 node_modules/
+*.tsbuildinfo
 coverage/
 
 # Local logs and editor/OS files

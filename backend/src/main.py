@@ -1,4 +1,3 @@
-from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from typing import Literal
 
@@ -7,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import String, cast, case, func, select
 from sqlalchemy.orm import Session
 
-from src.database import Base, engine, get_session, settings
+from src.database import get_session, settings
 from src.models import DecayEvent, Satellite, SatelliteCatalogSnapshot, SyncState
 from src.schemas import (
     CountrySatelliteCount,
@@ -37,17 +36,10 @@ from src.schemas import (
 )
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    yield
-
-
 app = FastAPI(
     title="Satellite Catalog API",
     description="API for Space-Track catalog records and satellite decay events.",
     version="0.1.0",
-    lifespan=lifespan,
 )
 app.add_middleware(
     CORSMiddleware,

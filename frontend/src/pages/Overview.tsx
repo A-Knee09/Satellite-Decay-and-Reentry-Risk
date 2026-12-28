@@ -61,7 +61,7 @@ export default function Overview() {
 
     <section className="home-data-note">
       <h2>WHERE THE DATA COMES FROM</h2>
-      <p>Records are pulled from Space-Track’s SATCAT catalog and decay feed, then stored in this project’s database. The catalog includes object names, types, launch and decay dates, country codes, and available orbit details. During development, each feed can be synced manually, with a 24-hour minimum between successful syncs.</p>
+      <p>Specula Orbis uses Space-Track’s SATCAT catalog and decay feed. The catalog includes object names, types, launch and decay dates, country codes, and available orbit details. The sync date above shows when the project last imported data.</p>
       <p>These are catalog and reentry records, not a live sensor feed or a complete count of debris currently in orbit. Country codes describe catalog attribution and do not by themselves establish ownership or control.</p>
     </section>
 

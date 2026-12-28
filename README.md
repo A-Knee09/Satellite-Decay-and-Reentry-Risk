@@ -37,7 +37,7 @@ The browser talks to FastAPI; it does not connect directly to PostgreSQL or Spac
 4. FastAPI queries PostgreSQL through SQLAlchemy and validates each response against a Pydantic response model.
 5. The React frontend calls the API with ordinary HTTP `GET` requests, then uses the JSON responses to render tables, filters, summaries, and visualizations.
 
-The decay feed uses an overlapping ingestion window so a repeated fetch can recover recently reported messages. Writes are upserts, so rerunning a sync does not intentionally create another row for an already-known NORAD ID. Sync metadata records the last successful feed run, its watermark, the number of records received, and the most recent error. The standalone polling worker holds a PostgreSQL advisory lock while syncing, preventing multiple worker replicas from polling concurrently.
+After the initial decay import, each refresh requests messages from the past day. Writes are upserts keyed by NORAD ID, and an older decay message cannot replace a stored newer message. Sync metadata records the last successful feed run, its watermark, the number of records received, and the failure type. The public API returns a generic failure message, and detailed errors are available in the sync process logs. The standalone polling worker holds a PostgreSQL advisory lock while syncing, preventing multiple worker replicas from polling concurrently.
 
 ## PostgreSQL connection and stored data
 
@@ -148,7 +148,7 @@ Run steps 1–6 from `backend/`.
    uv run python -m src.sync_spacetrack
    ```
 
-   Manual development syncs have no cooldown by default (`SPACETRACK_MIN_SYNC_INTERVAL_HOURS=0`). SATCAT snapshots are recorded no more often than once every seven days. Decay ingestion uses a seven-day overlap for recovery of recently reported messages.
+   Manual development syncs have no cooldown by default (`SPACETRACK_MIN_SYNC_INTERVAL_HOURS=0`). SATCAT snapshots are recorded no more often than once every seven days. Routine decay refreshes cover the previous day, so a missed run can leave a gap.
 
 6. Start the API:
 

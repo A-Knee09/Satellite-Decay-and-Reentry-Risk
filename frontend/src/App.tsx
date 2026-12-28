@@ -1,8 +1,11 @@
+import { lazy, Suspense } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { LoadingState } from "./components/States";
 import Overview from "./pages/Overview";
-import Satellites from "./pages/Satellites";
-import Decays from "./pages/Decays";
-import Analytics from "./pages/Analytics";
+
+const Satellites = lazy(() => import("./pages/Satellites"));
+const Decays = lazy(() => import("./pages/Decays"));
+const Analytics = lazy(() => import("./pages/Analytics"));
 
 const navigation = [
   { to: "/", label: "Field guide", end: true },
@@ -43,12 +46,14 @@ export default function App() {
 
       <main className="main-area">
         <div key={location.pathname} className={`page-content route-fade-in${isHome ? " home-content" : ""}`}>
-          <Routes>
-            <Route path="/" element={<Overview />} />
-            <Route path="/satellites" element={<Satellites />} />
-            <Route path="/decays" element={<Decays />} />
-            <Route path="/analytics" element={<Analytics />} />
-          </Routes>
+          <Suspense fallback={<LoadingState message="Loading page…" />}>
+            <Routes>
+              <Route path="/" element={<Overview />} />
+              <Route path="/satellites" element={<Satellites />} />
+              <Route path="/decays" element={<Decays />} />
+              <Route path="/analytics" element={<Analytics />} />
+            </Routes>
+          </Suspense>
         </div>
       </main>
     </div>

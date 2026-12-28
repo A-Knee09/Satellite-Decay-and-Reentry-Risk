@@ -1,7 +1,10 @@
 from datetime import date, datetime, timezone
+from unittest.mock import Mock
+
+import pytest
 
 from src.schemas import DecayEventRead, SatelliteRead
-from src.sync_spacetrack import _date, _datetime, _number, _satellite_values, _decay_values
+from src.sync_spacetrack import _date, _datetime, _number, _satellite_values, _decay_values, fetch_decays
 
 
 def test_satcat_source_row_is_normalized_and_payload_is_preserved():
@@ -50,3 +53,19 @@ def test_source_value_parsers_handle_missing_and_malformed_values():
     assert _datetime("not-a-timestamp") is None
     assert _number("NaN") is None
     assert _number("Infinity") is None
+
+
+@pytest.mark.parametrize(
+    ("initial_import", "criteria"),
+    [(True, "DECAY_EPOCH/>>1990-01-01"), (False, "MSG_EPOCH/%3Enow-1")],
+)
+def test_decay_query_distinguishes_initial_import_from_refresh(initial_import, criteria):
+    session = Mock()
+    session.get.return_value.headers = {"Content-Type": "application/json"}
+    session.get.return_value.json.return_value = []
+
+    assert fetch_decays(session, initial_import=initial_import) == []
+    session.get.assert_called_once_with(
+        f"https://www.space-track.org/basicspacedata/query/class/decay/{criteria}/format/json",
+        timeout=(15, 180),
+    )

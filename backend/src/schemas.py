@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class SatelliteRead(BaseModel):
@@ -169,6 +169,11 @@ class SyncFeedStatus(BaseModel):
     watermark: datetime | None
     records_received: int
     last_error: str | None
+
+    @field_validator("last_error")
+    @classmethod
+    def redact_error_details(cls, value: str | None) -> str | None:
+        return "Data sync failed." if value else None
 
 
 class HealthResponse(BaseModel):

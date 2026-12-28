@@ -7,7 +7,7 @@ import math
 
 import requests
 from rich.console import Console
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from src.database import SessionLocal, settings
@@ -20,7 +20,6 @@ from src.models import (
 )
 
 API_BASE_URL = "https://www.space-track.org"
-OVERLAP_DAYS = 7
 CATALOG_SNAPSHOT_INTERVAL = timedelta(days=7)
 SNAPSHOT_FIELDS = (
     "norad_cat_id",
@@ -111,12 +110,8 @@ def fetch_satellites(session: requests.Session) -> list[dict]:
     return _get_json(session, url)
 
 
-def fetch_decays(session: requests.Session, watermark: datetime | None) -> list[dict]:
-    if watermark:
-        since = (watermark - timedelta(days=OVERLAP_DAYS)).astimezone(timezone.utc)
-        criteria = f"MSG_EPOCH/>>{since:%Y-%m-%d}"
-    else:
-        criteria = "DECAY_EPOCH/>>1990-01-01"
+def fetch_decays(session: requests.Session, *, initial_import: bool) -> list[dict]:
+    criteria = "DECAY_EPOCH/>>1990-01-01" if initial_import else "MSG_EPOCH/%3Enow-1"
     url = f"{API_BASE_URL}/basicspacedata/query/class/decay/{criteria}/format/json"
     return _get_json(session, url)
 
@@ -199,7 +194,17 @@ def _upsert(session, model, rows: list[dict], key) -> int:
             if column.name not in ("norad_cat_id", "first_seen_at")
         }
         updates["fetched_at"] = datetime.now(timezone.utc)
-        session.execute(stmt.on_conflict_do_update(index_elements=["norad_cat_id"], set_=updates))
+        update_condition = None
+        if model is DecayEvent:
+            update_condition = or_(
+                DecayEvent.msg_epoch.is_(None),
+                stmt.excluded.msg_epoch >= DecayEvent.msg_epoch,
+            )
+        session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["norad_cat_id"], set_=updates, where=update_condition
+            )
+        )
     return len(values)
 
 
@@ -236,11 +241,10 @@ def _current_catalog_snapshot_rows(session) -> list[dict]:
 
 
 def _record_sync_failure(feed_names: list[str], error: Exception) -> None:
-    message = f"{type(error).__name__}: {error}"[:4000]
     with SessionLocal.begin() as session:
         for feed_name in feed_names:
             state = _current_state(session, feed_name) or SyncState(feed_name=feed_name)
-            state.last_error = message
+            state.last_error = type(error).__name__
             session.add(state)
 
 
@@ -252,10 +256,9 @@ def main() -> None:
         decay_state = _current_state(session, "decay")
         satcat_state = _current_state(session, "satcat")
         latest_snapshot_at = session.scalar(select(func.max(SatelliteCatalogSnapshot.captured_at)))
+        decay_last_success = decay_state.last_success_at if decay_state else None
         decay_due = (
-            decay_state is None
-            or decay_state.last_success_at is None
-            or now - decay_state.last_success_at >= minimum_interval
+            decay_last_success is None or now - decay_last_success >= minimum_interval
         )
         satcat_due = (
             (satcat_state is None or satcat_state.last_success_at is None
@@ -266,7 +269,6 @@ def main() -> None:
             and satcat_state.last_success_at is not None
             and satcat_state.last_success_at - latest_snapshot_at >= CATALOG_SNAPSHOT_INTERVAL
         )
-        watermark = decay_state.watermark if decay_state else None
 
     if not decay_due and not satcat_due and not snapshot_due:
         console.print("Both feeds are current and the weekly catalog snapshot is up to date; skipping")
@@ -277,12 +279,13 @@ def main() -> None:
         if decay_due or satcat_due:
             console.print("Signing in to Space-Track...")
             with _open_session() as session_http:
+                satellite_rows, decay_rows = [], []
                 if satcat_due:
                     console.print("Downloading the Space-Track satellite catalog...")
-                satellite_rows = fetch_satellites(session_http) if satcat_due else []
+                    satellite_rows = fetch_satellites(session_http)
                 if decay_due:
                     console.print("Downloading Space-Track decay records...")
-                decay_rows = fetch_decays(session_http, watermark) if decay_due else []
+                    decay_rows = fetch_decays(session_http, initial_import=decay_last_success is None)
         else:
             satellite_rows, decay_rows = [], []
         if satcat_due and not satellite_rows:

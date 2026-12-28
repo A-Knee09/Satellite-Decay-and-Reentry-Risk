@@ -1,4 +1,6 @@
 from src.main import app, health
+from src.models import SyncState
+from src.schemas import SyncFeedStatus
 
 
 class HealthySession:
@@ -38,3 +40,13 @@ def test_openapi_describes_catalog_validation_and_response_contract():
     assert catalog["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "/SatellitePage"
     )
+
+
+def test_public_sync_status_hides_existing_failure_details():
+    state = SyncState(feed_name="decay", records_received=0, last_error="Internal SQL details")
+
+    response = SyncFeedStatus.model_validate(state, from_attributes=True)
+
+    assert response.model_dump()["last_error"] == "Data sync failed."
+    state.last_error = None
+    assert SyncFeedStatus.model_validate(state, from_attributes=True).last_error is None

@@ -20,6 +20,7 @@ dist/
 
 # Jupyter
 .ipynb_checkpoints/
+/backend/notebook/*.local.ipynb
 
 # Frontend dependencies and generated bundles
 node_modules/
@@ -31,3 +32,4 @@ coverage/
 .DS_Store
 .idea/
 .vscode/
+.neon

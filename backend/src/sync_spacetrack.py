@@ -245,6 +245,7 @@ def _record_sync_failure(feed_names: list[str], error: Exception) -> None:
 
 
 def main() -> None:
+    console.print("Checking the database for the previous Space-Track sync...")
     now = datetime.now(timezone.utc)
     minimum_interval = timedelta(hours=settings.spacetrack_min_sync_interval_hours)
     with SessionLocal() as session:
@@ -274,14 +275,23 @@ def main() -> None:
     attempted_feeds = [name for name, due in (("satcat", satcat_due), ("decay", decay_due)) if due]
     try:
         if decay_due or satcat_due:
+            console.print("Signing in to Space-Track...")
             with _open_session() as session_http:
+                if satcat_due:
+                    console.print("Downloading the Space-Track satellite catalog...")
                 satellite_rows = fetch_satellites(session_http) if satcat_due else []
+                if decay_due:
+                    console.print("Downloading Space-Track decay records...")
                 decay_rows = fetch_decays(session_http, watermark) if decay_due else []
         else:
             satellite_rows, decay_rows = [], []
         if satcat_due and not satellite_rows:
             raise RuntimeError("Space-Track returned an empty SATCAT feed; refusing to mark it synced or snapshot it")
 
+        console.print(
+            f"Writing {len(satellite_rows):,} catalog rows and "
+            f"{len(decay_rows):,} decay rows to PostgreSQL..."
+        )
         with SessionLocal.begin() as session:
             if satcat_due:
                 received = _upsert(session, Satellite, satellite_rows, _satellite_values)

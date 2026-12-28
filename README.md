@@ -177,6 +177,10 @@ uv run pytest
 
 The tests check API response and validation contracts, database health handling, Space-Track field conversion, and Pydantic response validation. They use isolated test values and do not seed the application's database.
 
+### Reference notebooks
+
+[Analysis](backend/notebook/Analysis.ipynb) and [EDA](backend/notebook/EDA.ipynb) are tracked for reference. You can save editable copies alongside them as `*.local.ipynb` to keep your changes out of Git. To rerun them, use a separate Jupyter environment with pandas, seaborn, and matplotlib and supply the input CSVs at the paths the notebooks expect.
+
 ## Scope and current limitations
 
 - The site describes the records currently collected from Space-Track. It does not imply that every field is present for every object.
